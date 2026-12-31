@@ -123,7 +123,11 @@ def same_container(old, image_config, image):
 
 
 def pull(tag):
-    answer = docker("POST", "/images/create", timeout=1800, fromImage=IMAGE, tag=tag)
+    try:
+        answer = docker("POST", "/images/create", timeout=1800, fromImage=IMAGE, tag=tag)
+    except (RuntimeError, OSError) as exc:
+        log("download failed:", exc)
+        raise Failed("download") from exc
     if '"error"' in (answer if isinstance(answer, str) else json.dumps(answer or {})):
         log("download failed:", str(answer)[-400:])
         raise Failed("download")
@@ -132,11 +136,12 @@ def pull(tag):
 def healthy(cid):
     end = time.time() + WAIT
     while time.time() < end:
-        state = inspect(cid)["State"]
+        found = inspect(cid)
+        state = found["State"]
         health = (state.get("Health") or {}).get("Status")
         if health == "healthy":
             return True
-        if health == "unhealthy" or state["Status"] in ("exited", "dead"):
+        if health == "unhealthy" or state["Status"] in ("exited", "dead") or found.get("RestartCount", 0) > 2:
             return False
         time.sleep(2)
     return False

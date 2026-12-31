@@ -8,6 +8,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -53,6 +54,14 @@ class Registry(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     do_HEAD = do_GET
+
+    def handle(self):
+        # Docker tries HTTPS first. A clear plain HTTP answer makes it go on without.
+        if self.connection.recv(1, socket.MSG_PEEK) == b"\x16":
+            self.connection.recv(65536)
+            self.connection.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        else:
+            super().handle()
 
     def log_message(self, *a):
         pass
@@ -100,15 +109,21 @@ def wait(what, test, seconds=150):
         except (OSError, ValueError, KeyError):
             pass
         time.sleep(1)
-    print(sh("docker", "logs", "mfcheck-helper", ok=False))
+    stop(what)
+
+
+def stop(what):
+    said = sh("docker", "logs", "mfcheck-helper", ok=False)
+    print(said)
+    if os.environ.get("GITHUB_ACTIONS"):  # shown on the run's page
+        print("::error::" + what + ": " + said[-900:].replace("%", "%25").replace("\n", "%0A"))
     sys.exit("FAILED: " + what)
 
 
 def check(what, good):
     print("ok  " if good else "FAIL", what, flush=True)
     if not good:
-        print(sh("docker", "logs", "mfcheck-helper", ok=False))
-        sys.exit(1)
+        stop(what)
 
 
 def status():
