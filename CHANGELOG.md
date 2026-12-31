@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- Choose how often backups are made (every day, week or 30 days) and how long they are kept, up to unlimited. **This starts at weekly, kept for a year.** Version 1.0.0 made one every night and kept 30
+- Optional backup password, to restore on another server without the key file
+- The time zone is taken from your phone or computer, and can be changed in Settings
+- The version is shown in Settings
+
+Older backups still open with the key file.
+
 ## 1.0.0
 
 First public version.

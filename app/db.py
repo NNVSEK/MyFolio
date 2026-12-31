@@ -3,16 +3,20 @@ import os
 import re
 import secrets
 import threading
-from datetime import datetime
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import available_timezones
 
 from sqlcipher3 import dbapi2 as sqlite
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 KEYS = Path(os.environ.get("KEY_DIR", "/keys"))
 FILE, PENDING, BACKUPS, KEY = DATA / "myfolio.enc.db", DATA / "pending", DATA / "backups", KEYS / "database.key"
-KEEP_BACKUPS = 30
-BACKUP_NAME = re.compile(r"^myfolio-\d{8}-\d{6}(-[a-z]+)?\.enc\.db$")
+BACKUP_NAME = re.compile(r"^myfolio-(\d{8}-\d{6})(-beforerestore)?(-password)?\.enc\.db$")
+EVERY = {"daily": 1, "weekly": 7, "monthly": 30}
+KEEP = {"31", "92", "183", "365", "0"}  # days; 0 keeps everything
+DEFAULTS = {"every": "weekly", "keep": "365", "tz": "", "backup_password": ""}
 _lock = threading.Lock()
 
 # Everything belongs to a user, so more users can be added without changing the data.
@@ -55,6 +59,8 @@ CREATE TABLE IF NOT EXISTS holding_values (
   how TEXT NOT NULL, taken_at TEXT NOT NULL, uploaded_at TEXT NOT NULL, value INTEGER NOT NULL,
   units TEXT NOT NULL DEFAULT '', price TEXT NOT NULL DEFAULT '', average TEXT NOT NULL DEFAULT '',
   rate REAL, UNIQUE (holding_id, taken_at));
+-- Settings of the whole app: backups and time zone.
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS goals (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name TEXT NOT NULL, target INTEGER NOT NULL, scope TEXT NOT NULL DEFAULT '');
@@ -77,10 +83,14 @@ def _key():
     return key
 
 
-def _open(path):
+def _open(path, password=""):
+    """Opens with the key file, or with a password for a password backup."""
     key = _key()  # before connecting, which creates the file
     con = sqlite.connect(str(path), timeout=20)
-    con.execute(f"PRAGMA key = \"x'{key}'\"")
+    if password:
+        con.execute("PRAGMA key = '" + password.replace("'", "''") + "'")
+    else:
+        con.execute(f"PRAGMA key = \"x'{key}'\"")
     con.row_factory = sqlite.Row
     con.execute("PRAGMA foreign_keys = ON")
     return con
@@ -102,6 +112,62 @@ def init():
             con.execute(f"ALTER TABLE snapshots ADD COLUMN {column} INTEGER")
     con.commit()
     con.close()
+    use_time_zone()
+
+
+# ---------- settings ----------
+
+def settings():
+    con = connect()
+    try:
+        return DEFAULTS | {r["key"]: r["value"] for r in con.execute("SELECT key, value FROM settings")}
+    finally:
+        con.close()
+
+
+def save_settings(values):
+    con = connect()
+    try:
+        con.executemany("INSERT INTO settings VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", values.items())
+        con.commit()
+    finally:
+        con.close()
+    use_time_zone()
+
+
+START_ZONE = os.environ.get("TZ", "")
+
+
+def time_zone():
+    """The zone chosen in the app, then the TZ setting. Empty until one is known; UTC counts as not chosen."""
+    return settings()["tz"] or (START_ZONE if START_ZONE in available_timezones() and START_ZONE not in ("UTC", "Etc/UTC") else "")
+
+
+def use_time_zone():
+    os.environ["TZ"] = time_zone() or "UTC"
+    time.tzset()
+
+
+# ---------- backups ----------
+
+def made(path):
+    """Local time. Names are in UTC, so they stay in order when the time zone changes."""
+    at = datetime.strptime(BACKUP_NAME.match(path.name)[1], "%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc)
+    return at.astimezone().replace(tzinfo=None)
+
+
+def backup_due(at):
+    """After 2 a.m., when the last ordinary backup is a day, a week or a month old."""
+    last = next((made(p) for p in backups() if "beforerestore" not in p.name), None)
+    return at.hour >= 2 and (last is None or (at.date() - last.date()).days >= EVERY[settings()["every"]])
+
+
+def clean_up(at):
+    """Deletes backups older than the chosen period. The newest one always stays."""
+    keep = int(settings()["keep"])
+    for old in backups()[1:] if keep else []:
+        if made(old) < at - timedelta(days=keep):
+            old.unlink()
 
 
 def backups():
@@ -109,35 +175,52 @@ def backups():
 
 
 def backup(tag=""):
-    """Makes an encrypted copy (same key) and keeps the newest ones."""
+    """Makes an encrypted copy, with the backup password if there is one, then deletes old ones."""
     with _lock:
-        name = f"myfolio-{datetime.now():%Y%m%d-%H%M%S}{'-' + tag if tag else ''}.enc.db"
+        password = settings()["backup_password"]
+        name = f"myfolio-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}{'-' + tag if tag else ''}{'-password' if password else ''}.enc.db"
         part = BACKUPS / (name + ".part")
-        src, dst = connect(), _open(part)
+        src, dst = connect(), _open(part, password)
         try:
             src.backup(dst)
         finally:
             dst.close()
             src.close()
         part.rename(BACKUPS / name)
-        for old in backups()[KEEP_BACKUPS:]:
-            old.unlink()
+        clean_up(datetime.now())
         return name
 
 
-def restore(path):
+def _open_backup(path, password):
+    """Tries the key file, the password given, then the one saved in the app."""
+    for secret in dict.fromkeys(("", password, settings()["backup_password"])):
+        src = _open(path, secret)
+        try:
+            src.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            return src
+        except sqlite.DatabaseError:
+            src.close()
+    raise ValueError("That backup password doesn't open this backup." if password else
+                     "This backup can't be opened with this app's key. If it was made with a backup password, enter it.")
+
+
+def restore(path, password=""):
     """Checks a backup, then copies it over the live database. Raises ValueError if it can't be used."""
+    src = _open_backup(path, password)
     try:
-        src = _open(path)
         ok = src.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         users = src.execute("SELECT count(*) FROM users").fetchone()[0] if "users" in tables else 0
     except sqlite.DatabaseError as exc:
-        raise ValueError("This backup can't be opened with this app's key.") from exc
+        src.close()
+        raise ValueError("This backup is damaged.") from exc
     if not ok or not users or not {"accounts", "snapshots", "transfers"} <= tables:
         src.close()
         raise ValueError("This file is not a complete MyFolio backup.")
     backup("beforerestore")
+    chosen = connect()
+    mine = {r["key"]: r["value"] for r in chosen.execute("SELECT key, value FROM settings")}
+    chosen.close()
     with _lock:
         dst = connect()
         try:
@@ -148,3 +231,4 @@ def restore(path):
             dst.close()
             src.close()
     init()
+    save_settings(mine)  # what is set here wins over what was set when the backup was made

@@ -38,7 +38,7 @@ Banks and brokers each show their own balance, and copying the numbers into a sp
 - **Stocks and funds** inside each account, with units, average cost and profit
 - Monthly gain or loss, best and worst, split by type or source, and goals
 - **Phone and computer**, light and dark, five colours
-- Export your data, and restore from a backup
+- Automatic encrypted backups, restore, and export to CSV
 
 | The whole dashboard | Stocks and funds in one account |
 |---|---|
@@ -65,21 +65,28 @@ You need a 64-bit Intel or AMD computer or NAS with Docker and Docker Compose.
 mkdir myfolio && cd myfolio
 curl -O https://raw.githubusercontent.com/NNVSEK/MyFolio/main/docker-compose.yml
 curl -o .env https://raw.githubusercontent.com/NNVSEK/MyFolio/main/.env.example
-```
-
-Set your time zone in `.env`, then start it:
-
-```sh
 docker compose up -d
 ```
 
 Open `http://your-server:8085`. You choose a password, save your recovery code, and can turn on an authenticator code.
 
-**Then copy `keys/database.key` somewhere safe, away from the server.** Without it, your data and backups can't be opened.
+**Then protect your backups.** Set a backup password in Settings, or copy `keys/database.key` somewhere safe, away from the server. Without one of them, a backup can't be opened.
+
+<details>
+<summary><b>On a NAS (TerraMaster and others)</b></summary>
+
+Use the NAS's Docker app with the same [`docker-compose.yml`](docker-compose.yml), and check two things:
+
+- **Folders:** map `/data` and `/keys` to real folders on the NAS, such as `/Volume1/DockerAppData/myfolio/data` and `/Volume1/DockerAppData/myfolio/keys` on a TerraMaster. If they aren't mapped, an update deletes your data.
+- **Port:** the container listens on 8080. Map any free port to it.
+
+After the first start you should see `myfolio.enc.db` in the data folder and `database.key` in the keys folder. Let only your own account open them.
+
+</details>
 
 | Setting in `.env` | Default | What it does |
 |---|---|---|
-| `TZ` | `Etc/UTC` | Time zone, such as `Europe/London` |
+| `TZ` | empty | Time zone. When empty, MyFolio takes it from the first phone or computer that signs in. You can change it in Settings |
 | `PORT` | `8085` | The port MyFolio opens on |
 | `HTTPS_ONLY` | `0` | Set to `1` only once MyFolio is behind HTTPS |
 
@@ -95,8 +102,10 @@ Make a backup in Settings first. Your data stays in the `data` and `keys` folder
 ## Security and backups
 
 - The database and its backups are encrypted with SQLCipher. The key is in a separate folder.
-- A backup is made every night and the newest 30 are kept in `data/backups`. Copy that folder to another device too.
-- Keep the key and the backups in different places. Someone with both can read everything.
+- **Automatic backups:** every day, week or 30 days, kept for 1, 3 or 6 months, a year, or without limit. It starts at weekly, kept for a year. The newest backup is never deleted. They are in `data/backups`; copy that folder to another device too.
+- **Backup password (optional):** with it, you can restore on any server without the key file. It is separate from your sign-in password. **If you lose it, those backups can't be opened.**
+- Without a backup password, keep the key and the backups in different places. Someone with both can read everything.
+- **To move to another server:** install MyFolio there, create a password, then use Restore in Settings with your backup file and its backup password. After that you sign in with your old password.
 - **Use MyFolio at home or over a VPN. Don't open it to the internet.**
 - Plain `http` isn't encrypted on your network. See HTTPS below.
 

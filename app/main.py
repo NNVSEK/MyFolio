@@ -19,7 +19,7 @@ from flask import Flask, Response, abort, g, jsonify, request, send_file
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import db, demo, reader, security
+from . import __version__, db, demo, reader, security
 
 KINDS = ["FHSA", "RRSP", "TFSA", "RESP", "Non-registered", "Other"]
 FMT = "%Y-%m-%dT%H:%M:%S"
@@ -380,16 +380,17 @@ def state():
         held[v["holding_id"]]["p"].append({"id": v["id"], "t": v["taken_at"], "v": v["value"] / 100, "u": v["units"],
                                            "price": v["price"], "avg": v["average"], "rate": v["rate"], "how": v["how"]})
     rows = lambda sql: [dict(r) for r in con().execute(sql, (uid,))]
-    saved = db.backups()
+    saved, chosen = db.backups(), db.settings()
     return jsonify(
-        signedIn=True, test=TEST, kinds=KINDS, accounts=list(accounts.values()), twofa=bool(g.user["totp"]),
-        prefs=json.loads(g.user["prefs"]), now=now(),
+        signedIn=True, test=TEST, version=__version__, kinds=KINDS, accounts=list(accounts.values()), twofa=bool(g.user["totp"]),
+        prefs=json.loads(g.user["prefs"]), now=now(), every=chosen["every"], keep=chosen["keep"], tz=db.time_zone(),
+        backupPassword=bool(chosen["backup_password"]),
         goals=[{"id": r["id"], "name": r["name"], "target": r["target"] / 100,
                 "scope": [int(i) for i in r["scope"].split(",") if i]} for r in rows("SELECT * FROM goals WHERE user_id = ? ORDER BY id")],
         learned=rows("SELECT source, key, seen, account_id, hits FROM aliases WHERE user_id = ? ORDER BY source, seen"),
         devices=[r["agent"] for r in rows("SELECT agent FROM sessions WHERE user_id = ? ORDER BY seen DESC")],
         pending=[r["id"] for r in rows("SELECT id FROM uploads WHERE user_id = ? AND status = 'pending' ORDER BY uploaded_at")],
-        backups=[{"name": p.name, "t": datetime.fromtimestamp(p.stat().st_mtime).strftime(FMT)} for p in saved])
+        backups=[{"name": p.name, "t": db.made(p).strftime(FMT)} for p in saved])
 
 
 @app.post("/api/prefs")
@@ -957,6 +958,33 @@ def backup_now():
     return jsonify(name=db.backup())
 
 
+@app.post("/api/settings")
+@signed_in
+def change_settings():
+    good = {"every": db.EVERY, "keep": db.KEEP, "tz": db.available_timezones()}
+    data = body()
+    if not data or any(k not in good or v not in good[k] for k, v in data.items() if isinstance(v, str)) \
+            or not all(isinstance(v, str) for v in data.values()):
+        raise Problem("That setting is not valid.")
+    db.save_settings(data)
+    return jsonify(ok=True)
+
+
+@app.post("/api/backup-password")
+@signed_in
+def backup_password():
+    """Sets it, or removes it when empty. A backup is made at once, so the newest one always matches."""
+    data = body()
+    confirm_password(data)
+    new = data.get("new") or ""
+    if new:
+        check_new_password(new)
+        if not new.isprintable():
+            raise Problem("Use letters, numbers, spaces and signs only.")
+    db.save_settings({"backup_password": new})
+    return jsonify(name=db.backup())
+
+
 def backup_path(name):
     if not db.BACKUP_NAME.match(name) or not (db.BACKUPS / name).is_file():
         abort(404)
@@ -984,7 +1012,7 @@ def restore():
             path = backup_path(data.get("name", ""))
         con().close()
         g.pop("con")
-        db.restore(path)
+        db.restore(path, str(data.get("backup_password") or "")[:500])
     except ValueError as exc:
         raise Problem(str(exc)) from exc
     finally:
@@ -1024,6 +1052,7 @@ def reset_demo():
         f.unlink()
     if body().get("what") == "empty":
         con().execute("DELETE FROM users")
+        con().execute("DELETE FROM settings")
     else:
         for table in ("accounts", "aliases", "uploads", "goals"):
             con().execute(f"DELETE FROM {table} WHERE user_id = ?", (g.user["id"],))
@@ -1035,18 +1064,17 @@ def reset_demo():
 
 
 def nightly():
-    """One backup a day, after 2 a.m., once MyFolio has been set up."""
+    """Makes a backup when one is due, once MyFolio has been set up."""
     while True:
         try:
-            today = f"myfolio-{datetime.now():%Y%m%d}"
-            if datetime.now().hour >= 2 and not any(p.name.startswith(today) and p.name.count("-") == 2 for p in db.backups()):
+            if db.backup_due(datetime.now()):
                 c = db.connect()
                 ready = c.execute("SELECT 1 FROM users").fetchone()
                 c.close()
                 if ready:
                     db.backup()
         except Exception:
-            app.logger.exception("The nightly backup failed")
+            app.logger.exception("The automatic backup failed")
         time.sleep(600)
 
 

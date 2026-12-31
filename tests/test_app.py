@@ -4,9 +4,10 @@ import json
 import os
 import tempfile
 import time
+from datetime import datetime, timedelta
 
 _tmp = tempfile.mkdtemp()
-os.environ.update(DATA_DIR=_tmp + "/data", KEY_DIR=_tmp + "/keys", NIGHTLY="0", MODE="test")
+os.environ.update(DATA_DIR=_tmp + "/data", KEY_DIR=_tmp + "/keys", NIGHTLY="0", MODE="test", TZ="")
 
 import pytest
 from PIL import Image, ImageDraw, ImageFont
@@ -182,8 +183,10 @@ class Web:
 def web(monkeypatch):
     c = db.connect()
     c.execute("DELETE FROM users")
+    c.execute("DELETE FROM settings")
     c.commit()
     c.close()
+    db.use_time_zone()
     w = Web()
     w.code = w("POST", "setup", password=PW)["code"]
     w.rows = [Row("FHSA Fund", "1111", cad=10000, kind="FHSA")]
@@ -229,7 +232,7 @@ def test_everything_needs_sign_in(web):
     out = Web()
     for method, path in (("GET", "upload/" + u["id"]), ("GET", "shot/" + u["id"] + "/0"), ("POST", "holdings"), ("POST", "holdings/1"), ("DELETE", "holding-values/1"), ("GET", "export.csv"), ("POST", "accounts"),
                          ("POST", "backup"), ("POST", "values"), ("DELETE", "values/1"), ("POST", "prefs"), ("POST", "demo"),
-                         ("GET", "backup/x"), ("POST", "restore"), ("POST", "2fa/start"), ("POST", "recovery"), ("POST", "forget")):
+                         ("GET", "backup/x"), ("POST", "restore"), ("POST", "2fa/start"), ("POST", "recovery"), ("POST", "forget"), ("POST", "settings"), ("POST", "backup-password")):
         out(method, path, 401)
     assert out("GET", "state") == {"signedIn": False, "setup": False, "test": True}
 
@@ -509,6 +512,116 @@ def test_backup_and_restore(web):
     assert [a["name"] for a in s["accounts"]] == ["Before"]
     assert any("beforerestore" in b["name"] for b in s["backups"])
     assert not list(db.DATA.glob("*.tmp"))
+
+
+@pytest.fixture
+def no_backups():
+    for p in db.BACKUPS.iterdir():
+        p.unlink()
+
+
+def old_backup(at, tag=""):
+    p = db.BACKUPS / f"myfolio-{at:%Y%m%d-%H%M%S}{tag}.enc.db"
+    p.write_bytes(b"x")
+    return p
+
+
+def test_backup_password_opens_on_another_server(web, no_backups, monkeypatch, tmp_path):
+    secret = "it's a \"backup\" pässword; --"
+    web.account(name="Moved")
+    web("POST", "backup-password", 403, password="wrong", new=secret)
+    web("POST", "backup-password", 400, password=PW, new="short")
+    name = web("POST", "backup-password", password=PW, new=secret)["name"]
+    assert name.endswith("-password.enc.db") and web("GET", "state")["backupPassword"] is True
+    assert secret not in web.c.get("/api/state").text
+    data = web.c.get("/api/backup/" + name).data
+    assert b"Moved" not in data and not data.startswith(b"SQLite")
+
+    # A new server, with its own key and no password saved.
+    for part in ("backups", "pending"):
+        (tmp_path / part).mkdir()
+    for key, path in (("FILE", "new.db"), ("KEY", "new.key"), ("BACKUPS", "backups"), ("PENDING", "pending")):
+        monkeypatch.setattr(db, key, tmp_path / path)
+    db.init()
+    new = Web()
+    new("POST", "setup", password=PW + " two")
+    send = lambda **d: new.c.post("/api/restore", headers={"X-MyFolio": "1"}, data={"password": PW + " two", "file": (io.BytesIO(data), "x.db"), **d})
+    assert "enter it" in send().get_json()["error"]
+    assert "doesn't open" in send(backup_password="something else").get_json()["error"]
+    assert send(backup_password=secret).status_code == 200
+    new("POST", "login", password=PW)
+    s = new("GET", "state")
+    assert [a["name"] for a in s["accounts"]] == ["Moved"] and s["backupPassword"] is True
+
+
+def test_key_file_backups_still_open_after_a_password_is_set(web, no_backups):
+    web.account(name="Before")
+    old = web("POST", "backup")["name"]
+    web("POST", "settings", every="daily", keep="0", tz="Europe/London")
+    web("POST", "backup-password", password=PW, new="a long backup password")
+    send = lambda name: web.c.post("/api/restore", headers={"X-MyFolio": "1"}, data={"password": PW, "name": name})
+    assert send(old).status_code == 200
+    web("POST", "login", password=PW)
+    s = web("GET", "state")   # the restore must not switch the settings back
+    assert (s["every"], s["keep"], s["tz"], s["backupPassword"]) == ("daily", "0", "Europe/London", True)
+    newest = next(b["name"] for b in s["backups"] if "password" in b["name"])
+    assert send(newest).status_code == 200                 # the saved password is used
+    web("POST", "login", password=PW)
+    web("POST", "backup-password", password=PW, new="")
+    assert web("GET", "state")["backupPassword"] is False
+
+
+@pytest.mark.parametrize("every, days", [("daily", 1), ("weekly", 7), ("monthly", 30)])
+def test_when_a_backup_is_due(web, no_backups, every, days):
+    at = datetime(2026, 11, 20, 3)
+    assert db.backup_due(at) and not db.backup_due(at.replace(hour=1))
+    web("POST", "settings", every=every)
+    old_backup(at - timedelta(days=days - 1))
+    assert not db.backup_due(at)
+    assert db.backup_due(at + timedelta(days=1))
+    old_backup(at, "-beforerestore")                       # doesn't count as the regular one
+    assert db.backup_due(at + timedelta(days=1))
+
+
+def test_old_backups_are_deleted_but_never_the_newest(web, no_backups):
+    at = datetime(2026, 11, 20, 3)
+    old, edge, mid = (old_backup(at - timedelta(days=d), t) for d, t in ((400, ""), (365, "-password"), (40, "-beforerestore")))
+    web("POST", "settings", keep="0")
+    db.clean_up(at)
+    assert old.exists()
+    web("POST", "settings", keep="365")
+    db.clean_up(at)
+    assert not old.exists() and edge.exists() and mid.exists()
+    web("POST", "settings", keep="31")
+    db.clean_up(at)
+    assert [p.name for p in db.backups()] == [mid.name]    # too old, but the only one left
+
+
+def test_backups_stay_in_order_when_the_time_zone_changes(web, no_backups):
+    web("POST", "settings", tz="Asia/Tokyo")
+    first = web("POST", "backup")["name"]
+    time.sleep(1.1)
+    web("POST", "settings", tz="America/Halifax")
+    second = web("POST", "backup")["name"]
+    s = web("GET", "state")
+    assert [b["name"] for b in s["backups"]] == [second, first]
+    assert abs(datetime.fromisoformat(s["backups"][0]["t"]) - datetime.fromisoformat(s["now"])) < timedelta(minutes=1)
+
+
+def test_time_zone_and_settings(web, monkeypatch):
+    monkeypatch.setattr(db, "START_ZONE", "Etc/UTC")
+    assert web("GET", "state")["tz"] == ""                 # so the page sends the device's zone
+    web("POST", "settings", tz="Asia/Tokyo")
+    s = web("GET", "state")
+    assert s["tz"] == "Asia/Tokyo" and abs(datetime.fromisoformat(s["now"]) - datetime.utcnow() - timedelta(hours=9)) < timedelta(minutes=1)
+    for bad in ({"tz": "../etc/passwd"}, {"every": "hourly"}, {"keep": "5"}, {"backup_password": "x"}, {"keep": 31}, {"keep": ["31"]}, {}):
+        web("POST", "settings", 400, **bad)
+    monkeypatch.setattr(db, "START_ZONE", "Europe/Paris")
+    c = db.connect()
+    c.execute("DELETE FROM settings")
+    c.commit()
+    c.close()
+    assert web("GET", "state")["tz"] == "Europe/Paris"
 
 
 def test_preferences_are_checked(web):

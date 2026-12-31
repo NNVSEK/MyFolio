@@ -91,6 +91,7 @@ dialog{border:0;border-radius:22px;background:var(--card);color:var(--ink);paddi
 .empty{text-align:center;padding:48px 16px;display:grid;gap:14px;justify-items:center}
 .qr svg{width:100%;height:auto;display:block}.key{font:600 14px/1.6 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;text-align:center;margin-bottom:14px}
 .busy{opacity:.6;pointer-events:none}a.txt{display:inline-flex;align-items:center;text-decoration:none}
+.set select{width:auto;max-width:50%;min-height:44px;margin:0;padding:6px 8px;flex:none}
 .set>.acts{display:flex;gap:12px;flex:none}
 .set .txt{flex:none}.attn{color:light-dark(#8a5600,#f2b95c)}.hero dd.dim{font-size:14px;font-weight:500}
 @media(max-width:480px){.two.wide{grid-template-columns:1fr}}
