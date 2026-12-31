@@ -1,0 +1,20 @@
+# Optional: the update helper, for the Update button in MyFolio's settings.
+# It can control Docker, which means full control of this computer. It opens no port and only updates MyFolio.
+# Leave it out if you prefer to update by hand.
+name: myfolio-updater
+services:
+  myfolio-updater:
+    image: ghcr.io/nnvsek/myfolio:latest
+    container_name: myfolio-updater
+    command: ["python", "-m", "app.updater"]
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # MyFolio's own data folder, then /updates
+      - ${DATA_FOLDER:-./data}/updates:/updates
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]

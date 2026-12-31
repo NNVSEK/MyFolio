@@ -15,12 +15,16 @@ Fixes go into the newest version only.
 - If you set a backup password, keep it in a password manager. Backups made with it open with that password alone, so make it long.
 - Install updates.
 
+## The update helper
+
+It is optional. It has access to Docker, which means full control of the computer it runs on. It opens no port, takes only the words "check" and "update" from the app, and installs only MyFolio's published image, never an older version. Whoever controls that image, or this repository, controls what it installs. Leave the helper out if you don't want to rely on that.
+
 ## What is protected
 
 - The database and its backups are encrypted with SQLCipher. The key is in a separate folder.
 - The backup password is kept inside the encrypted database, because automatic backups need it.
 - Passwords are stored as slow salted hashes and the recovery code as a hash. Sign-in locks for 5 minutes after 5 wrong tries.
-- Screenshots are read on your server and deleted once you save. The app makes no outside requests.
+- Screenshots are read on your server and deleted once you save. The app makes no outside requests. The optional update helper contacts `ghcr.io` once a day.
 
 ## What is not protected
 

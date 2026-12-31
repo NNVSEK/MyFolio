@@ -55,6 +55,10 @@ jobs:
           sudo test -s keys/database.key
           sudo test -s data/myfolio.enc.db
           ! sudo grep -q "SQLite format 3" data/myfolio.enc.db
+      - name: Update, broken update and interrupted update
+        run: |
+          docker compose -f docker-compose.updater.yml config -q
+          python3 -u tests/update_check.py ghcr.io/nnvsek/myfolio:latest
       - name: Show the log if it failed
         if: failure()
         run: docker compose logs

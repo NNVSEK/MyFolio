@@ -38,6 +38,7 @@ Banks and brokers each show their own balance, and copying the numbers into a sp
 - **Stocks and funds** inside each account, with units, average cost and profit
 - Monthly gain or loss, best and worst, split by type or source, and goals
 - **Phone and computer**, light and dark, five colours
+- An optional **Update** button, with a backup first and the old version back if something fails
 - Automatic encrypted backups, restore, and export to CSV
 
 | The whole dashboard | Stocks and funds in one account |
@@ -92,12 +93,42 @@ After the first start you should see `myfolio.enc.db` in the data folder and `da
 
 ## Update
 
+**By hand:**
+
 ```sh
 docker compose pull
 docker compose up -d
 ```
 
 Make a backup in Settings first. Your data stays in the `data` and `keys` folders. See the [changelog](CHANGELOG.md) for what is new.
+
+**From the app (optional):** add the update helper once, and MyFolio shows when a new version is out, with an **Update** button.
+
+```sh
+curl -O https://raw.githubusercontent.com/NNVSEK/MyFolio/main/docker-compose.updater.yml
+docker compose -f docker-compose.updater.yml up -d
+```
+
+Run it in the folder that holds MyFolio's `data` folder. If yours is somewhere else, put its full path in front:
+
+```sh
+DATA_FOLDER=/Volume1/DockerAppData/myfolio/data docker compose -f docker-compose.updater.yml up -d
+```
+
+If `sudo` is needed, write `sudo DATA_FOLDER=... docker compose ...`.
+
+When you press Update, MyFolio makes a backup and the helper installs the new version with the same settings. If the new version doesn't start properly, the old one comes back.
+
+<details>
+<summary><b>What the helper can do, and why it is separate</b></summary>
+
+Replacing a container needs access to Docker, which means **full control of the computer it runs on**. MyFolio never gets that access. The helper does, so it is kept small: it has no web page and no open port, it only accepts "check" and "update", and it only installs MyFolio's own published image. It looks for a new version once a day at `ghcr.io`. The app itself still makes no outside requests.
+
+If you don't want that, leave the helper out and update by hand. To remove it: `docker rm -f myfolio-updater`.
+
+The helper keeps its own version until you install it again, with `docker compose -f docker-compose.updater.yml up -d --force-recreate`.
+
+</details>
 
 ## Security and backups
 
@@ -184,6 +215,8 @@ To run the tests, with Python 3.13 and Tesseract installed:
 pip install -r requirements.txt pytest
 python -m pytest
 ```
+
+`python tests/update_check.py IMAGE` tests the update helper with real containers. It needs Docker.
 
 ## Licence
 

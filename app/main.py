@@ -19,7 +19,7 @@ from flask import Flask, Response, abort, g, jsonify, request, send_file
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import __version__, db, demo, reader, security
+from . import __version__, db, demo, updater, reader, security
 
 KINDS = ["FHSA", "RRSP", "TFSA", "RESP", "Non-registered", "Other"]
 FMT = "%Y-%m-%dT%H:%M:%S"
@@ -384,7 +384,7 @@ def state():
     return jsonify(
         signedIn=True, test=TEST, version=__version__, kinds=KINDS, accounts=list(accounts.values()), twofa=bool(g.user["totp"]),
         prefs=json.loads(g.user["prefs"]), now=now(), every=chosen["every"], keep=chosen["keep"], tz=db.time_zone(),
-        backupPassword=bool(chosen["backup_password"]),
+        backupPassword=bool(chosen["backup_password"]), update=update_state(),
         goals=[{"id": r["id"], "name": r["name"], "target": r["target"] / 100,
                 "scope": [int(i) for i in r["scope"].split(",") if i]} for r in rows("SELECT * FROM goals WHERE user_id = ? ORDER BY id")],
         learned=rows("SELECT source, key, seen, account_id, hits FROM aliases WHERE user_id = ? ORDER BY source, seen"),
@@ -983,6 +983,59 @@ def backup_password():
             raise Problem("Use letters, numbers, spaces and signs only.")
     db.save_settings({"backup_password": new})
     return jsonify(name=db.backup())
+
+
+# ---------- updates, done by the optional helper in its own container ----------
+
+PROBLEMS = {
+    "check": "The update helper couldn't look for a new version. It tries again within an hour.",
+    "download": "The new version couldn't be downloaded. Nothing was changed.",
+    "unhealthy": "The new version didn't start properly, so the old one was put back.",
+    "folders": "The data and keys folders are not connected to real folders, so an update would delete your data. Nothing was changed.",
+    "missing": "The update helper couldn't find the MyFolio container. Nothing was changed.",
+    "many": "The update helper found more than one MyFolio container and can't tell which is this one. Nothing was changed.",
+    "error": "The update didn't work. The helper's container log has the details.",
+}
+
+
+def update_state():
+    """What the helper last said. 'helper' is false when it isn't installed or isn't running."""
+    try:
+        s = json.loads((db.UPDATES / "status.json").read_text()[:5000])
+        alive = time.time() - float(s["seen"]) < (900 if s["state"] == "updating" else 120)
+        latest, now_at = updater.version(s["latest"]), updater.version(__version__)
+        return {"helper": alive, "busy": alive and s["state"] == "updating" or (db.UPDATES / "request").exists() and alive,
+                "latest": s["latest"] if latest and latest > now_at else "", "checked": bool(s["checked"]),
+                "problem": PROBLEMS.get(s["problem"], "")}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"helper": False, "busy": False, "latest": "", "checked": False, "problem": ""}
+
+
+@app.get("/api/update")
+@signed_in
+def update_progress():
+    return jsonify(version=__version__, **update_state())
+
+
+@app.post("/api/update")
+@signed_in
+def update_now():
+    """Makes a backup, then asks the helper. The helper decides what to install."""
+    data = body()
+    word = "check" if data.get("check") is True else "update"
+    if word == "update":
+        confirm_password(data)
+    state = update_state()
+    if not state["helper"]:
+        raise Problem("The update helper is not running.")
+    if state["busy"]:
+        raise Problem("The update helper is already working.")
+    if word == "update":
+        if not state["latest"]:
+            raise Problem("You already have the newest version.")
+        db.backup()
+    (db.UPDATES / "request").write_text(word)
+    return jsonify(ok=True)
 
 
 def backup_path(name):

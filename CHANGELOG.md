@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+- **Update button.** With the optional update helper, MyFolio shows when a new version is out and installs it after a backup. If the new version doesn't start properly, the old one is put back
+- The helper is a separate container, because it needs access to Docker. Without it, everything works as before
+
 ## 1.1.0
 
 - Choose how often backups are made (every day, week or 30 days) and how long they are kept, up to unlimited. **This starts at weekly, kept for a year.** Version 1.0.0 made one every night and kept 30

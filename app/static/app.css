@@ -51,7 +51,7 @@ input:not([type=checkbox]),select{display:block;width:100%;min-height:48px;margi
 #app header>div{max-width:1240px;margin:auto;display:flex;align-items:center;gap:8px;padding:8px 16px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:19px;margin-right:auto}.brand svg{width:36px}
 nav{display:flex;gap:4px}nav button{min-height:44px;padding:0 14px;border:0;border-radius:10px;background:none;color:#b9cfdb;font-weight:600}nav button[aria-current=page]{background:var(--nav);color:#fff}
-#app header .ico:hover{background:var(--nav)}
+#app header .ico:hover{background:var(--nav)}#upd{color:#23c6a1;margin-left:auto}#upd[hidden]{display:none}#upd:not([hidden])+#theme{margin-left:0}
 main{max-width:1240px;margin:auto;padding:20px 16px 110px}
 .view{display:grid;gap:16px}
 .hero{display:flex;flex-wrap:wrap;gap:12px 40px;align-items:end;padding:4px 4px 6px}

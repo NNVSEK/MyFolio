@@ -12,7 +12,7 @@ from sqlcipher3 import dbapi2 as sqlite
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 KEYS = Path(os.environ.get("KEY_DIR", "/keys"))
-FILE, PENDING, BACKUPS, KEY = DATA / "myfolio.enc.db", DATA / "pending", DATA / "backups", KEYS / "database.key"
+FILE, PENDING, BACKUPS, UPDATES, KEY = DATA / "myfolio.enc.db", DATA / "pending", DATA / "backups", DATA / "updates", KEYS / "database.key"
 BACKUP_NAME = re.compile(r"^myfolio-(\d{8}-\d{6})(-beforerestore)?(-password)?\.enc\.db$")
 EVERY = {"daily": 1, "weekly": 7, "monthly": 30}
 KEEP = {"31", "92", "183", "365", "0"}  # days; 0 keeps everything
@@ -101,7 +101,7 @@ def connect():
 
 
 def init():
-    for folder in (DATA, PENDING, BACKUPS):
+    for folder in (DATA, PENDING, BACKUPS, UPDATES):
         folder.mkdir(parents=True, exist_ok=True)
     con = connect()
     con.executescript(SCHEMA)

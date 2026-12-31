@@ -12,7 +12,7 @@ os.environ.update(DATA_DIR=_tmp + "/data", KEY_DIR=_tmp + "/keys", NIGHTLY="0", 
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
-from app import db, main, reader, security
+from app import db, main, reader, security, updater
 from app.reader import Reading, Row, Word
 
 REAL_READ = reader.read
@@ -232,7 +232,7 @@ def test_everything_needs_sign_in(web):
     out = Web()
     for method, path in (("GET", "upload/" + u["id"]), ("GET", "shot/" + u["id"] + "/0"), ("POST", "holdings"), ("POST", "holdings/1"), ("DELETE", "holding-values/1"), ("GET", "export.csv"), ("POST", "accounts"),
                          ("POST", "backup"), ("POST", "values"), ("DELETE", "values/1"), ("POST", "prefs"), ("POST", "demo"),
-                         ("GET", "backup/x"), ("POST", "restore"), ("POST", "2fa/start"), ("POST", "recovery"), ("POST", "forget"), ("POST", "settings"), ("POST", "backup-password")):
+                         ("GET", "backup/x"), ("POST", "restore"), ("POST", "2fa/start"), ("POST", "recovery"), ("POST", "forget"), ("POST", "settings"), ("POST", "backup-password"), ("GET", "update"), ("POST", "update")):
         out(method, path, 401)
     assert out("GET", "state") == {"signedIn": False, "setup": False, "test": True}
 
@@ -608,6 +608,56 @@ def test_backups_stay_in_order_when_the_time_zone_changes(web, no_backups):
     assert abs(datetime.fromisoformat(s["backups"][0]["t"]) - datetime.fromisoformat(s["now"])) < timedelta(minutes=1)
 
 
+def helper_says(**k):
+    updater.tell({"state": "idle", "latest": "", "checked": 1, "problem": "", "updated": ""} | k)
+
+
+def test_update_button(web, no_backups, monkeypatch):
+    monkeypatch.setattr(updater, "SHARED", db.UPDATES)
+    for p in db.UPDATES.iterdir():
+        p.unlink()
+    assert web("GET", "state")["update"]["helper"] is False
+    web("POST", "update", 400, password=PW)
+    helper_says(latest=main.__version__)
+    assert web("GET", "state")["update"]["latest"] == ""
+    web("POST", "update", 400, password=PW)                # already the newest
+    helper_says(latest="99.0.0")
+    u = web("GET", "update")
+    assert (u["helper"], u["busy"], u["latest"], u["version"]) == (True, False, "99.0.0", main.__version__)
+    web("POST", "update", 403, password="wrong")
+    assert not db.backups() and updater.asked() is None
+    web("POST", "update", password=PW)
+    assert len(db.backups()) == 1 and web("GET", "update")["busy"] is True
+    web("POST", "update", 400, password=PW)                # not twice
+    assert updater.asked() == "update" and updater.asked() is None
+    web("POST", "update", check=True)
+    assert updater.asked() == "check"
+    helper_says(latest="99.0.0", problem="unhealthy")
+    assert "old one was put back" in web("GET", "update")["problem"]
+    helper_says(latest="<b>99</b>", problem="<script>")
+    u = web("GET", "update")
+    assert (u["latest"], u["problem"]) == ("", "")
+    monkeypatch.setattr(time, "time", lambda real=time.time: real() + 300)
+    assert web("GET", "update")["helper"] is False         # it stopped
+
+
+def test_helper_ignores_everything_but_two_words(monkeypatch, tmp_path):
+    monkeypatch.setattr(updater, "SHARED", tmp_path)
+    secret = tmp_path / "secret"
+    secret.write_text("update")
+    for text in ("update evil/image:1", "UPDATE", "", "x" * 10000):
+        (tmp_path / "request").write_text(text)
+        assert updater.asked() is None
+    (tmp_path / "request").symlink_to(secret)
+    assert updater.asked() is None and not (tmp_path / "request").is_symlink()
+    (tmp_path / "request").mkdir()
+    assert updater.asked() is None and updater.asked() is None
+    (tmp_path / "status.part").symlink_to(secret)
+    updater.tell({"state": "idle"})
+    assert secret.read_text() == "update"                  # links are not followed
+    assert updater.version("1.10.0") > updater.version("1.9.9") and updater.version("1.0") is None and updater.version("v1.2.3-rc1") is None
+
+
 def test_time_zone_and_settings(web, monkeypatch):
     monkeypatch.setattr(db, "START_ZONE", "Etc/UTC")
     assert web("GET", "state")["tz"] == ""                 # so the page sends the device's zone
@@ -654,6 +704,7 @@ def test_page_has_no_outside_links():
     r = c.get("/")
     assert "default-src 'none'" in r.headers["Content-Security-Policy"]
     for name in ("index.html", "app.css", "app.js"):
-        text = c.get("/static/" + name).text.replace("http://www.w3.org/2000/svg", "")
+        # The changelog is a link the person can click. Nothing is loaded from it.
+        text = c.get("/static/" + name).text.replace("http://www.w3.org/2000/svg", "").replace('href="https://github.com/NNVSEK/MyFolio/blob/main/CHANGELOG.md"', "")
         assert "http://" not in text and "https://" not in text and "//cdn" not in text
     assert json.loads(c.get("/manifest.webmanifest").text)["name"] == "MyFolio Test"
