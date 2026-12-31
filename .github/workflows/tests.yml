@@ -1,0 +1,60 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tesseract-ocr
+          pip install -r requirements.txt pytest bandit pip-audit
+      - name: Tests
+        run: python -m pytest -q
+      - name: Code scan (stops on high)
+        run: bandit -q -r app -lll
+      - name: Library check (stops only when a fix exists)
+        run: |
+          pip-audit -r requirements.txt -f json -o audit.json || true
+          python - <<'PY'
+          import json, sys
+          found = [(d["name"], d["version"], v["id"], v["fix_versions"])
+                   for d in json.load(open("audit.json"))["dependencies"] for v in d.get("vulns", [])]
+          for name, version, cve, fixes in found:
+              print(name, version, cve, "fixed in " + ", ".join(fixes) if fixes else "no fix yet")
+          sys.exit(any(f[3] for f in found))
+          PY
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and start a fresh install
+        run: |
+          docker build -t ghcr.io/nnvsek/myfolio:latest .
+          docker compose up -d --pull never
+          curl -sSf --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8085/health
+          sudo test -s keys/database.key
+          sudo test -s data/myfolio.enc.db
+          ! sudo grep -q "SQLite format 3" data/myfolio.enc.db
+      - name: Show the log if it failed
+        if: failure()
+        run: docker compose logs

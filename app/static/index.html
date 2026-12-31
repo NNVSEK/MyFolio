@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyFolio</title>
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MyFolio">
+<meta name="theme-color" content="#102f4c">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<section id="splash"><div>
+<svg class="mark" viewBox="132 132 760 760" role="img" aria-label="MyFolio logo"><rect x="132" y="132" width="760" height="760" rx="105" fill="#102F4C"/><rect x="150" y="150" width="724" height="724" rx="91" fill="none" stroke="#23C6A1" stroke-opacity=".47" stroke-width="5"/><path d="M245 340v-20l65-65h125l62 59h211l37 37v274l-37 37H282l-37-37z" fill="#1C5273"/><path class="ln" d="m326 560 96-95 74 57 159-159" fill="none" stroke="#23C6A1" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/><circle class="dt" cx="655" cy="363" r="27" fill="#23C6A1"/></svg>
+<h1>MyFolio</h1>
+<div class="go" id="start" hidden><button class="btn" data-do="begin">Get started</button></div>
+</div></section>
+<section id="gate" hidden></section>
+<section id="setup" hidden><form id="wiz"></form></section>
+<div id="app" hidden>
+<div id="test" hidden><div><span>TEST VERSION</span><button data-do="demo">Reset demo</button><button data-do="empty">Restart setup</button></div></div>
+<header><div>
+<span class="brand"><svg viewBox="132 132 760 760" aria-hidden="true"><rect x="132" y="132" width="760" height="760" rx="170" fill="#1c5273"/><path d="m300 600 120-125 90 70 200-200" fill="none" stroke="#23C6A1" stroke-width="66" stroke-linecap="round" stroke-linejoin="round"/></svg>MyFolio</span>
+<nav aria-label="Main"><button data-view="dash">Dashboard</button><button data-view="hist">History</button><button data-view="sett">Settings</button></nav>
+<button class="ico" id="theme" aria-label="Switch between dark and light"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></button>
+</div></header>
+<main>
+<div id="pend" hidden class="card" style="margin-bottom:16px"></div>
+<div class="view" id="dash">
+  <section class="hero"><div><p class="dim">Total value</p><p class="big num" id="total"></p><p class="dim num" id="usd"></p></div>
+  <dl><div><dt>Since last upload</dt><dd class="num" id="d1"></dd></div><div><dt>Growth, <span id="rl"></span></dt><dd class="num" id="d2"></dd></div></dl></section>
+  <section class="card"><div class="head"><h2>Accounts over time</h2>
+    <div class="seg" id="unit" role="group" aria-label="Show as"><button data-v="$">$</button><button data-v="%">%</button></div>
+    <select id="step" aria-label="Steps on the value axis"></select>
+    <button class="ico" id="pick" aria-label="Choose accounts to show"><svg class="i" viewBox="0 0 24 24"><path d="m3 6 1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17M11 6h10M11 12h10M11 18h10"/></svg></button></div>
+    <div class="seg" id="range" role="group" aria-label="Period" style="margin-bottom:12px;width:max-content"><button data-v="30">1M</button><button data-v="91">3M</button><button data-v="182">6M</button><button data-v="9999">All</button></div>
+    <div class="plot" id="main"></div><p class="sm dim" id="note" style="margin-top:8px"></p><div class="keys" id="keys"></div></section>
+  <div class="grid">
+    <section class="card"><div class="head"><h2>Growth and deposits</h2></div><p class="sm" id="gtxt"></p><div class="plot" id="grow"></div></section>
+    <section class="card"><div class="head"><h2>Monthly gain or loss</h2></div><p class="sm" id="mtxt"></p><div class="plot" id="month"></div></section>
+    <section class="card"><div class="head"><h2>Where your money is</h2><div class="seg" id="split" role="group" aria-label="Group by"><button data-v="type">Type</button><button data-v="src">Source</button></div></div><div id="where"></div></section>
+    <section class="card"><div class="head"><h2>Best and worst</h2><div class="seg" id="rankby" role="group" aria-label="Compare"><button data-v="a">Accounts</button><button data-v="h">Stocks</button></div></div><p class="sm dim">Growth without deposits, for the period above</p><div id="rank"></div></section>
+  </div>
+  <section class="card"><div class="head"><h2>Goals</h2><button class="txt" data-do="goal">Add a goal</button></div><div class="grid" id="goals"></div></section>
+</div>
+<div class="view" id="acct" hidden></div>
+<div class="view" id="hist" hidden><section class="card"><div class="head"><h2>History</h2><select id="ha" aria-label="Account"></select><select id="hk" aria-label="Kind"><option value="">Everything</option><option value="v">Values</option><option value="t">Deposits and withdrawals</option><option value="h">Stocks and funds</option></select></div><div id="hl"></div></section></div>
+<div class="view" id="sett" hidden></div>
+</main>
+<button class="fab" id="fab" aria-label="Add"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+</div>
+<input type="file" id="files" accept="image/*,.heic,.heif" multiple hidden><input type="file" id="camera" accept="image/*" capture="environment" hidden>
+<dialog id="dlg"></dialog><div id="toast" role="status" hidden></div>
+<noscript>MyFolio needs JavaScript.</noscript>
+</body>
+</html>

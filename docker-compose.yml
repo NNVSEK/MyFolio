@@ -1,0 +1,19 @@
+# MyFolio. Settings go in a file named .env (see .env.example).
+name: myfolio
+services:
+  myfolio:
+    image: ghcr.io/nnvsek/myfolio:latest
+    container_name: myfolio
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8085}:8080"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      HTTPS_ONLY: ${HTTPS_ONLY:-0}
+    volumes:
+      - ./data:/data   # encrypted database and backups
+      - ./keys:/keys   # database.key: keep a copy somewhere else
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]

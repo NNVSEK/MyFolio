@@ -1,0 +1,23 @@
+# Test version: invented data, amber banner, its own port and folders.
+# The code is read from ./app, so changes show without a rebuild.
+name: myfolio-test
+services:
+  myfolio-test:
+    build: .
+    image: myfolio:test
+    container_name: myfolio-test
+    restart: unless-stopped
+    command: ["gunicorn", "app.main:app", "--bind", "0.0.0.0:8080", "--workers", "1", "--threads", "8", "--timeout", "180", "--reload"]
+    ports:
+      - "8086:8080"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      MODE: test
+    volumes:
+      - ./app:/srv/app:ro
+      - ./test-data:/data
+      - ./test-keys:/keys
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
